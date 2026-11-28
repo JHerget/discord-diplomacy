@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 
 	"discord-diplomacy/internal/config"
@@ -76,12 +77,27 @@ func (b *Bot) Run(ctx context.Context) error {
 }
 
 func (b *Bot) PostMessage(notification types.NotificationMessage) error {
-	message, err := interactions.TurnSummary(notification)
+	messages, err := interactions.TurnSummary(notification)
 	if err != nil {
 		return err
 	}
-	if _, err := b.session.ChannelMessageSendComplex(notification.ChannelID, message); err != nil {
-		return fmt.Errorf("send Discord message: %w", err)
+	for _, message := range messages {
+		content := []rune(message.Content)
+		for len(content) > 0 {
+			end := min(len(content), 2000)
+			if end < len(content) {
+				if split := strings.LastIndex(string(content[:end]), "\n"); split > 0 {
+					end = len([]rune(string(content[:end])[:split+1]))
+				}
+			}
+			part := *message
+			part.Content = string(content[:end])
+			if _, err := b.session.ChannelMessageSendComplex(notification.ChannelID, &part); err != nil {
+				return fmt.Errorf("send Discord message: %w", err)
+			}
+			message.Files = nil
+			content = content[end:]
+		}
 	}
 
 	return nil

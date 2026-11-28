@@ -3,14 +3,16 @@ package interactions
 import (
 	"bytes"
 	"discord-diplomacy/internal/apis/diplomacy"
+	"discord-diplomacy/internal/apis/diplomacy/models"
 	"discord-diplomacy/internal/types"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/bwmarrin/discordgo"
 )
 
-func TurnSummary(notification types.NotificationMessage) (*discordgo.MessageSend, error) {
+func TurnSummary(notification types.NotificationMessage) ([]*discordgo.MessageSend, error) {
 	API := diplomacy.NewAPI()
 
 	g, err := API.GetGame(notification.GameID)
@@ -28,23 +30,34 @@ func TurnSummary(notification types.NotificationMessage) (*discordgo.MessageSend
 		return nil, fmt.Errorf("The turn id '%s' is invalid.", notification.TurnID)
 	}
 
+	var messages []*discordgo.MessageSend
 	var message string
 	if g.InProgress {
-		switch len(notification.PreviousTurnOrders) > 0 {
-		case true:
-			message = fmt.Sprintf("# %s\n## Previous Turn\n%s\n## New Turn: %s",
-				g.Map.Name,
-				notification.PreviousTurnOrders.PrettyPrint(),
-				turn.Name(),
-			)
-		case false:
-			message = fmt.Sprintf("# %s\n## New Turn: %s", g.Map.Name, turn.Name())
+		groups := make(map[string][]models.CommandValidationResult)
+		var players []string
+		for _, order := range notification.PreviousTurnOrders {
+			if _, exists := groups[order.PlayerName]; !exists {
+				players = append(players, order.PlayerName)
+			}
+			groups[order.PlayerName] = append(groups[order.PlayerName], order)
+		}
+		sort.Strings(players)
+		for i, player := range players {
+			content := models.CommandValidationResults(groups[player]).PrettyPrint()
+			if i == 0 {
+				content = fmt.Sprintf("# %s\n## Previous Turn\n%s", g.Map.Name, content)
+			}
+			messages = append(messages, &discordgo.MessageSend{Content: content})
+		}
+		message = fmt.Sprintf("## Next Turn: %s", turn.Name())
+		if len(players) == 0 {
+			message = fmt.Sprintf("# %s\n%s", g.Map.Name, message)
 		}
 	} else {
 		message = fmt.Sprintf("# %s\n## %s\n%s", g.Map.Name, turn.Name(), g.GameEndSummary())
 	}
 
-	return &discordgo.MessageSend{
+	messages = append(messages, &discordgo.MessageSend{
 		Content: message,
 		Files: []*discordgo.File{
 			{
@@ -53,5 +66,6 @@ func TurnSummary(notification types.NotificationMessage) (*discordgo.MessageSend
 				Reader:      bytes.NewReader(board),
 			},
 		},
-	}, nil
+	})
+	return messages, nil
 }
